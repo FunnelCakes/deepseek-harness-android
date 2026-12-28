@@ -15,7 +15,7 @@
 # =============================================================================
 set -euo pipefail
 
-HTML="${1:-/data/data/com.termux/files/usr/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html}"
+HTML="${1:-$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CSS_FILE="$HERE/patches/mobile.css"
 JS_FILE="$HERE/patches/mobile.js"
@@ -85,8 +85,9 @@ elif '<script type="module"' in s:
 else:
     print('  [skip] 未找到 <script type="module"> 注入点')
 
-open(html, 'w', encoding='utf-8').write(s)
 if changed:
+    with open(html, 'w', encoding='utf-8') as dest:
+        dest.write(s)
     print('  已注入: ' + ', '.join(changed))
 else:
     print('  无改动（可能已全部应用）')

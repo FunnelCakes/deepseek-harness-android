@@ -1,45 +1,58 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# =============================================================================
-# 应用 JS 性能补丁到已安装的 dsh 运行时 bundle
-# -----------------------------------------------------------------------------
-# 内容（对应 patches/ 下 5 个补丁文件，基于 dsh 0.1.0-rc.6）：
-#   01-apiproxy-history-slim.patch        history 响应瘦身：assistant/chunk 流过滤 +
-#                                         超大 tool 结果/参数截断（冷重进不再随上下文变大而卡）
-#   02-runtime-incremental-resync.patch   重连增量同步：保留窗口、静默补齐，
-#                                         不再全量重建（从外部应用切回不再卡）
-#   03-connection-history-schema.patch    history 响应新增 chunkFiltered 标志（配合 01/02）
-#   04-frontend-static-cache.patch        静态资源 immutable 缓存头（整页重载不重复下载）
-#   05-client-modules-cache.patch         插件 bundle immutable 缓存头（同上）
-# 幂等：已应用的补丁自动跳过；版本不匹配时失败退出（提示先重跑 setup.sh）。
-# =============================================================================
+# Apply only optimizations whose target is present on this DSH version.
 set -euo pipefail
-
-DSH_PACKAGES_DIR="${DSH_PACKAGES_DIR:-/data/data/com.termux/files/usr/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PATCHES=(01-apiproxy-history-slim 02-runtime-incremental-resync 03-connection-history-schema 04-frontend-static-cache 05-client-modules-cache)
+DSH_PACKAGES_DIR="${DSH_PACKAGES_DIR:-$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai}"
+cd "$DSH_PACKAGES_DIR"
+version="$(node -p 'require("./dsh-host-frontend-static/package.json").version')"
 
-[ -d "$DSH_PACKAGES_DIR" ] || { echo "[apply-js-patches] 未找到 dsh 安装目录: $DSH_PACKAGES_DIR"; exit 1; }
-
-applied=0; skipped=0; failed=0
-for name in "${PATCHES[@]}"; do
-  p="$HERE/patches/$name.patch"
-  [ -f "$p" ] || { echo "  [FAIL] 缺少补丁文件 $p"; failed=$((failed+1)); continue; }
-  if (cd "$DSH_PACKAGES_DIR" && patch -p1 -N -s -R --dry-run -i "$p" < /dev/null) >/dev/null 2>&1; then
-    echo "  [skip] $name 已应用"
-    skipped=$((skipped+1))
-  elif (cd "$DSH_PACKAGES_DIR" && patch -p1 -N -s --dry-run -i "$p" < /dev/null) >/dev/null 2>&1; then
-    if (cd "$DSH_PACKAGES_DIR" && patch -p1 -N -s -i "$p" < /dev/null) >/dev/null 2>&1; then
-      echo "  [ok]   $name 已应用"
-      applied=$((applied+1))
+# These three patches share one wire format. Preflight all of them before
+# changing any file. 0.2+ has a different history protocol and client store.
+apply_group() {
+  local name file
+  local pending=()
+  for name in "$@"; do
+    file="$HERE/patches/$name.patch"
+    [[ -r "$file" ]] || { echo "[cache] 缺少 $name" >&2; return 1; }
+    if patch --dry-run -s -f -R -p1 -i "$file" >/dev/null 2>&1; then
+      echo "[cache] 已应用 $name"
+    elif patch --dry-run -s -f -p1 -i "$file" >/dev/null 2>&1; then
+      pending+=("$file")
     else
-      echo "  [FAIL] $name 应用失败"
-      failed=$((failed+1))
+      echo "[cache] $version 不匹配 $name，跳过该组可选优化" >&2
+      return 0
     fi
-  else
-    echo "  [FAIL] $name 无法应用（dsh 版本不匹配？请先重跑 setup.sh 或升级后重试）"
-    failed=$((failed+1))
-  fi
-done
+  done
+  for file in "${pending[@]}"; do
+    patch -s -f -p1 --no-backup-if-mismatch -i "$file"
+    echo "[cache] 已应用 $(basename "$file")"
+  done
+}
+if [[ "$version" == 0.1.* ]]; then
+  apply_group 01-apiproxy-history-slim 02-runtime-incremental-resync 03-connection-history-schema
+  apply_group 05-client-modules-cache
+fi
 
-echo "[apply-js-patches] 完成：应用 $applied，跳过 $skipped，失败 $failed"
-[ "$failed" -eq 0 ]
+# 0.4 already honors ETags and caches rev-addressed plugins. Keep the native
+# 304 path. On older versions only fingerprinted /assets/ files are immutable.
+static=dsh-host-frontend-static/lib/index.js
+if grep -q 'if-none-match' "$static"; then
+  echo "[cache] $version 使用上游 ETag 缓存"
+elif grep -q 'res.writeHead(200, { "content-type": type });' "$static"; then
+  node - "$static" <<'JS'
+const fs = require("node:fs");
+const file = process.argv[2];
+const src = fs.readFileSync(file, "utf8");
+const anchor = 'res.writeHead(200, { "content-type": type });';
+if (src.split(anchor).length !== 2 || !src.includes("function serveStatic(pathname,")) {
+  throw new Error("静态资源响应结构不匹配");
+}
+const replacement = [
+  'const hashedAsset = /^\\/assets\\/[^/]+-[\\w-]{8,}\\.[\\w.]+$/.test(pathname);',
+  '\tres.writeHead(200, { "content-type": type, "cache-control": hashedAsset ? "public, max-age=31536000, immutable" : "no-cache" });'
+].join("\n");
+fs.writeFileSync(file, src.replace(anchor, () => replacement));
+JS
+elif ! grep -q 'const hashedAsset =' "$static"; then
+  apply_group 04-frontend-static-cache
+fi

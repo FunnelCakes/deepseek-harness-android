@@ -2,3 +2,5 @@ storage/
 *.log
 node_modules/
 .DS_Store
+/dist/
+/narb.tar.gz
