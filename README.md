@@ -148,4 +148,4 @@ After installation, run `bash test/termux.sh` from the checkout to check image s
 
 ## License
 
-[MIT](LICENSE) · FunnelCakes. The bundled upstream addon archive retains its own MIT license.
+[MITNC-1.0 (MIT + NO CLAUDE)](LICENSE) · FunnelCakes. The [crypto.randomUUID contribution](THIRD_PARTY_NOTICES.md) remains under MIT. The bundled upstream addon archive retains its own MIT license.
