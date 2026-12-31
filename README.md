@@ -1,5 +1,7 @@
 # DeepSeek Harness for Android/Termux
 
+[![MITNC-1.0 - No Claude](https://img.shields.io/badge/MITNC--1.0-No%20Claude-red.svg)](LICENSE)
+
 **v1.1.0** · 默认安装 / Default runtime **`@deepseek-ai/dsh@0.4.0-rc.1`**
 
 在 Android 的 Termux 中运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，从手机浏览器进入本机 Web 界面。部署包包含脚本、补丁和经校验的原生模块源码，安装时还需联网下载依赖并在本机编译。没有独立 APK。
